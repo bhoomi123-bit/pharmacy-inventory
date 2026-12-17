@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Pharmacy Inventory</title>
+<style>
+  :root{--bg:#f4f7fa;--card:#fff;--ink:#1c2733;--mut:#6b7a89;--pri:#0f766e;--bad:#b91c1c;--warn:#b45309;--line:#dde4ea}
+  *{box-sizing:border-box} body{font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink);margin:0}
+  header{background:var(--pri);color:#fff;padding:14px 22px;display:flex;justify-content:space-between;align-items:center}
+  main{max-width:1100px;margin:20px auto;padding:0 14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+  nav button{background:#fff;border:1px solid var(--line);padding:8px 14px;border-radius:8px;cursor:pointer;margin:0 6px 8px 0}
+  nav button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+  table{width:100%;border-collapse:collapse;font-size:14px} th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-weight:600} input,select{padding:8px;border:1px solid var(--line);border-radius:6px;margin:3px 4px 3px 0}
+  .btn{background:var(--pri);color:#fff;border:0;padding:9px 16px;border-radius:6px;cursor:pointer}
+  .bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}.msg{margin:8px 0;font-size:14px}
+  #login{max-width:340px;margin:80px auto} .hide{display:none}
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h2>Admin Login</h2>
+  <input id="u" placeholder="Username" value="admin" style="width:100%"><br>
+  <input id="p" type="password" placeholder="Password" style="width:100%"><br>
+  <button class="btn" onclick="login()">Login</button>
+  <div id="lmsg" class="msg bad"></div>
+  <div class="msg" style="color:var(--mut)">Default: admin / admin123</div>
+</div>
+
+<div id="app" class="hide">
+<header><b>Smart Pharmacy Inventory</b><button class="btn" style="background:#115e59" onclick="logout()">Logout</button></header>
+<main>
+  <nav id="tabs"></nav>
+  <div id="view" class="card"></div>
+</main>
+</div>
+
+<script>
+let AUTH = null;
+const $ = id => document.getElementById(id);
+const today = () => new Date().toISOString().slice(0,10);
+
+async function api(path, method='GET', body){
+  const r = await fetch(path,{method,headers:{'Authorization':AUTH,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.details ? Object.values(data.details).join(', ') : (data.message||('Error '+r.status)));
+  return data;
+}
+async function login(){
+  AUTH = 'Basic ' + btoa($('u').value+':'+$('p').value);
+  try{ await api('/api/auth/login'); $('login').classList.add('hide'); $('app').classList.remove('hide'); init(); }
+  catch(e){ $('lmsg').textContent='Invalid username or password'; AUTH=null; }
+}
+function logout(){ AUTH=null; location.reload(); }
+
+const TABS = {Medicines:medicines, 'Add / Update':addForm, 'New Sale':saleForm, 'Low Stock':lowStock, 'Expiring Soon':expiring, 'Daily Report':report};
+function init(){
+  $('tabs').innerHTML = Object.keys(TABS).map(t=>`<button onclick="show('${t}')">${t}</button>`).join('');
+  show('Medicines');
+}
+function show(t){
+  [...$('tabs').children].forEach(b=>b.classList.toggle('on', b.textContent===t));
+  TABS[t]();
+}
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fail = e => `<div class="msg bad">${esc(e.message)}</div>`;
+
+async function medicines(){
+  try{
+    const list = await api('/api/medicines');
+    $('view').innerHTML = `<h3>All Medicines</h3><table><tr><th>ID</th><th>Name</th><th>Price</th><th>Valid stock</th><th>Batches (no. / qty / expiry)</th></tr>` +
+      list.map(m=>`<tr><td>${m.id}</td><td>${esc(m.name)}<br><small>${esc(m.manufacturer)}</small></td><td>${m.price}</td>
+      <td class="${m.lowStock?'warn':''}">${m.totalStock}${m.lowStock?' (low)':''}</td>
+      <td>${m.batches.map(b=>`<div class="${b.expired?'bad':''}">${esc(b.batchNumber)} / ${b.quantity} / ${b.expiryDate}${b.expired?' EXPIRED':''}</div>`).join('')}</td></tr>`).join('') + `</table>`;
+  }catch(e){ $('view').innerHTML=fail(e); }
+}
+function addForm(){
+  $('view').innerHTML = `<h3>Add or Update Medicine</h3>
+  <div class="msg">Leave "Medicine ID" empty to add a new medicine. Enter an ID to update it (batch fields optional).</div>
+  <input id="f_id" placeholder="Medicine ID (for update)"><br>
+  <input id="f_name" placeholder="Name"><input id="f_mfr" placeholder="Manufacturer"><input id="f_cat" placeholder="Category"><br>
+  <input id="f_price" type="number" step="0.01" placeholder="Price"><input id="f_thr" type="number" placeholder="Low-stock threshold" value="10"><br>
+  <input id="f_batch" placeholder="Batch number"><input id="f_qty" type="number" placeholder="Quantity"><input id="f_exp" type="date"><br>
+  <button class="btn" onclick="saveMed()">Save</button><div id="fm" class="msg"></div>`;
+}
+async function saveMed(){
+  const id = $('f_id').value.trim();
+  const body = {name:$('f_name').value, manufacturer:$('f_mfr').value, category:$('f_cat').value,
+    price:parseFloat($('f_price').value), lowStockThreshold:parseInt($('f_thr').value||'10'),
+    batchNumber:$('f_batch').value||null, quantity:$('f_qty').value===''?null:parseInt($('f_qty').value), expiryDate:$('f_exp').value||null};
+  try{ const r = await api(id?'/api/medicines/'+id:'/api/medicines', id?'PUT':'POST', body);
+       $('fm').innerHTML = `<span style="color:var(--pri)">Saved: ${esc(r.name)} (ID ${r.id})</span>`; }
+  catch(e){ $('fm').innerHTML = fail(e); }
+}
+function saleForm(){
+  $('view').innerHTML = `<h3>New Sale</h3><input id="s_cust" placeholder="Customer name (optional)"><div id="rows"></div>
+  <button onclick="addRow()">+ Add item</button> <button class="btn" onclick="submitSale()">Complete Sale</button><div id="sm" class="msg"></div>`;
+  addRow();
+}
+function addRow(){ const d=document.createElement('div'); d.className='row';
+  d.innerHTML=`<input class="mid" type="number" placeholder="Medicine ID"><input class="mq" type="number" min="1" placeholder="Quantity">`; $('rows').appendChild(d); }
+async function submitSale(){
+  const items=[...document.querySelectorAll('.row')].map(r=>({medicineId:parseInt(r.querySelector('.mid').value),quantity:parseInt(r.querySelector('.mq').value)}))
+    .filter(i=>i.medicineId&&i.quantity);
+  try{ const s = await api('/api/sales','POST',{customerName:$('s_cust').value,items});
+       $('sm').innerHTML=`<span style="color:var(--pri)">Sale #${s.id} recorded. Total: ${s.totalAmount}</span>`; }
+  catch(e){ $('sm').innerHTML=fail(e); }
+}
+async function lowStock(){
+  try{ const l=await api('/api/medicines/low-stock');
+    $('view').innerHTML=`<h3>Low-Stock Alerts</h3>`+(l.length?`<table><tr><th>ID</th><th>Name</th><th>Stock</th><th>Threshold</th></tr>`+
+      l.map(m=>`<tr><td>${m.id}</td><td>${esc(m.name)}</td><td class="warn">${m.totalStock}</td><td>${m.lowStockThreshold}</td></tr>`).join('')+`</table>`:'No low-stock medicines.');
+  }catch(e){ $('view').innerHTML=fail(e); }
+}
+async function expiring(){
+  try{ const [soon,gone]=await Promise.all([api('/api/medicines/expiring?days=30'),api('/api/medicines/expired')]);
+    const rows=(l,c)=>l.map(b=>`<tr><td>${esc(b.medicineName)}</td><td>${esc(b.batchNumber)}</td><td>${b.quantity}</td><td>${b.expiryDate}</td><td class="${c}">${b.daysToExpiry<0?'expired '+(-b.daysToExpiry)+' days ago':b.daysToExpiry+' days left'}</td></tr>`).join('');
+    $('view').innerHTML=`<h3>Expiring within 30 days</h3><table><tr><th>Medicine</th><th>Batch</th><th>Qty</th><th>Expiry</th><th>Status</th></tr>${rows(soon,'warn')||'<tr><td colspan=5>None</td></tr>'}</table>
+    <h3>Already expired (blocked from sale)</h3><table><tr><th>Medicine</th><th>Batch</th><th>Qty</th><th>Expiry</th><th>Status</th></tr>${rows(gone,'bad')||'<tr><td colspan=5>None</td></tr>'}</table>`;
+  }catch(e){ $('view').innerHTML=fail(e); }
+}
+async function report(){
+  $('view').innerHTML=`<h3>Daily Sales Report</h3><input id="r_date" type="date" value="${today()}"><button class="btn" onclick="loadReport()">Load</button><div id="rep"></div>`;
+  loadReport();
+}
+async function loadReport(){
+  try{ const r=await api('/api/reports/daily-sales?date='+$('r_date').value);
+    $('rep').innerHTML=`<p><b>${r.totalTransactions}</b> sales &nbsp; <b>${r.totalUnitsSold}</b> units &nbsp; Revenue: <b>${r.totalRevenue}</b></p>`+
+    (r.sales.length?`<table><tr><th>#</th><th>Time</th><th>Customer</th><th>Items</th><th>Total</th></tr>`+r.sales.map(s=>`<tr><td>${s.id}</td><td>${s.saleTime.slice(11,19)}</td><td>${esc(s.customerName)}</td>
+      <td>${s.items.map(i=>`${esc(i.medicineName)} x${i.quantity} (batch ${esc(i.batchNumber)})`).join('<br>')}</td><td>${s.totalAmount}</td></tr>`).join('')+`</table>`:'No sales on this date.');
+  }catch(e){ $('rep').innerHTML=fail(e); }
+}
+document.addEventListener('keydown',e=>{ if(e.key==='Enter' && !$('login').classList.contains('hide')) login(); });
+</script>
+</body>
+</html>
